@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>伝説の宝探し - 5回勝負</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=DotGothic16&display=swap');
+
+        body {
+            font-family: 'DotGothic16', sans-serif;
+            background-color: #1a1a1a;
+            color: #fff;
+            overflow: hidden;
+            touch-action: manipulation;
+        }
+
+        .chest {
+            transition: transform 0.2s, filter 0.2s;
+            cursor: pointer;
+            position: relative;
+            min-width: 120px;
+        }
+
+        .chest:hover {
+            transform: scale(1.1);
+            filter: brightness(1.2);
+        }
+
+        .hover-progress {
+            position: absolute;
+            bottom: -10px;
+            left: 0;
+            height: 4px;
+            background: #facc15;
+            width: 0%;
+            transition: width linear;
+        }
+
+        /* 次へボタン用のプログレスバー */
+        .btn-progress {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            height: 4px;
+            background: rgba(255, 255, 255, 0.5);
+            width: 0%;
+            border-radius: 0 0 9999px 9999px;
+        }
+
+        .modal-enter {
+            animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+
+        @keyframes popIn {
+            0% { transform: scale(0.5); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+
+        .floating {
+            animation: floating 2s infinite ease-in-out;
+        }
+
+        @keyframes floating {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-10px); }
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen p-4">
+
+    <!-- ゲーム情報 -->
+    <div class="text-center mb-8">
+        <h1 class="text-4xl font-bold mb-2 text-yellow-500">伝説の宝探し</h1>
+        <div class="flex gap-8 text-xl justify-center">
+            <p>残り回数: <span id="turns" class="text-blue-400">5</span>/5</p>
+            <p>合計スコア: <span id="total-score" class="text-green-400">0</span></p>
+        </div>
+    </div>
+
+    <!-- 宝箱エリア -->
+    <div id="game-board" class="flex flex-wrap justify-center gap-6 max-w-4xl">
+        <!-- 宝箱がここに生成されます -->
+    </div>
+
+    <!-- 結果モーダル -->
+    <div id="result-modal" class="fixed inset-0 bg-black/80 flex items-center justify-center hidden z-50 p-4">
+        <div class="bg-gray-800 p-8 rounded-xl border-4 border-yellow-600 text-center max-w-md w-full modal-enter">
+            <h2 id="result-title" class="text-3xl font-bold mb-4"></h2>
+            <div id="result-visual" class="text-8xl mb-6 floating"></div>
+            <p id="result-desc" class="text-xl mb-4"></p>
+            <p class="text-2xl font-bold text-yellow-400">獲得スコア: <span id="round-score"></span></p>
+            
+            <div class="relative inline-block mt-8">
+                <button id="next-btn" class="relative overflow-hidden bg-yellow-600 hover:bg-yellow-500 text-white px-8 py-3 rounded-full text-xl transition-colors">
+                    次へ
+                    <div id="next-btn-progress" class="btn-progress"></div>
+                </button>
+            </div>
+            <p class="text-gray-400 text-sm mt-2">（放置しても自動で進みます）</p>
+        </div>
+    </div>
+
+    <!-- 最終リザルトモーダル -->
+    <div id="final-modal" class="fixed inset-0 bg-black/95 flex items-center justify-center hidden z-50 p-4">
+        <div class="text-center p-8">
+            <h2 class="text-5xl font-bold text-yellow-500 mb-6">冒険終了！</h2>
+            <p class="text-2xl mb-2 text-gray-300">あなたの最終スコアは...</p>
+            <p id="final-score-display" class="text-7xl font-bold text-white mb-8">0</p>
+            <p id="rank-text" class="text-3xl text-blue-300 mb-10"></p>
+            <button id="restart-btn" class="bg-white text-black px-10 py-4 rounded-full text-2xl font-bold hover:bg-gray-200 transition-colors">
+                もう一度遊ぶ
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const gameBoard = document.getElementById('game-board');
+        const turnsEl = document.getElementById('turns');
+        const totalScoreEl = document.getElementById('total-score');
+        const resultModal = document.getElementById('result-modal');
+        const finalModal = document.getElementById('final-modal');
+        const restartBtn = document.getElementById('restart-btn');
+        const nextBtn = document.getElementById('next-btn');
+        const nextBtnProgress = document.getElementById('next-btn-progress');
+        
+        let turnsLeft = 5;
+        let totalScore = 0;
+        let isProcessing = false;
+        let autoNextTimer;
+
+        const TREASURES = [
+            { name: 'スカ', icon: '💨', score: 0, title: '残念...', desc: '空っぽでした。', color: 'text-gray-400' },
+            { name: '古い硬貨', icon: '🪙', score: 100, title: '小当たり！', desc: '錆びたコインを見つけた。', color: 'text-yellow-200' },
+            { name: '鋭い剣', icon: '⚔️', score: 500, title: '中当たり！', desc: '輝く名剣を手に入れた！', color: 'text-blue-400' },
+            { name: '黄金の杯', icon: '🏆', score: 1500, title: '大当たり！', desc: '眩い黄金の輝き！', color: 'text-yellow-400' },
+            { name: '伝説の王冠', icon: '👑', score: 5000, title: '伝説達成！', desc: '古の王の至宝だ！', color: 'text-purple-500' }
+        ];
+
+        function initGame() {
+            turnsLeft = 5;
+            totalScore = 0;
+            isProcessing = false;
+            finalModal.classList.add('hidden');
+            resultModal.classList.add('hidden');
+            clearTimeout(autoNextTimer);
+            updateUI();
+            createChests();
+        }
+
+        function createChests() {
+            gameBoard.innerHTML = '';
+            for (let i = 0; i < 5; i++) {
+                const chestContainer = document.createElement('div');
+                chestContainer.className = 'chest bg-gray-700 p-6 rounded-lg border-2 border-gray-500 flex flex-col items-center';
+                chestContainer.innerHTML = `
+                    <div class="text-6xl mb-2">🎁</div>
+                    <div class="hover-progress"></div>
+                `;
+
+                let hoverTimer;
+                const progress = chestContainer.querySelector('.hover-progress');
+
+                chestContainer.onmouseenter = () => {
+                    if (isProcessing) return;
+                    progress.style.transitionDuration = '1.5s';
+                    progress.style.width = '100%';
+                    hoverTimer = setTimeout(() => openChest(), 1500);
+                };
+
+                chestContainer.onmouseleave = () => {
+                    clearTimeout(hoverTimer);
+                    progress.style.transitionDuration = '0.2s';
+                    progress.style.width = '0%';
+                };
+
+                chestContainer.onclick = () => {
+                    if (isProcessing) return;
+                    clearTimeout(hoverTimer);
+                    openChest();
+                };
+
+                gameBoard.appendChild(chestContainer);
+            }
+        }
+
+        function openChest() {
+            if (isProcessing) return;
+            isProcessing = true;
+
+            const rand = Math.random();
+            let reward;
+            if (rand < 0.35) reward = TREASURES[0];
+            else if (rand < 0.65) reward = TREASURES[1];
+            else if (rand < 0.85) reward = TREASURES[2];
+            else if (rand < 0.96) reward = TREASURES[3];
+            else reward = TREASURES[4];
+
+            showResult(reward);
+        }
+
+        function showResult(reward) {
+            totalScore += reward.score;
+            turnsLeft--;
+
+            document.getElementById('result-title').textContent = reward.title;
+            document.getElementById('result-title').className = `text-3xl font-bold mb-4 ${reward.color}`;
+            document.getElementById('result-visual').textContent = reward.icon;
+            document.getElementById('result-desc').textContent = reward.desc;
+            document.getElementById('round-score').textContent = reward.score;
+
+            resultModal.classList.remove('hidden');
+
+            // 自動進行タイマーの開始 (3秒)
+            nextBtnProgress.style.transitionDuration = '0s';
+            nextBtnProgress.style.width = '0%';
+            
+            setTimeout(() => {
+                nextBtnProgress.style.transitionDuration = '3s';
+                nextBtnProgress.style.width = '100%';
+            }, 10);
+
+            autoNextTimer = setTimeout(() => {
+                goToNextStep();
+            }, 3000);
+        }
+
+        function goToNextStep() {
+            clearTimeout(autoNextTimer);
+            resultModal.classList.add('hidden');
+            updateUI();
+
+            if (turnsLeft > 0) {
+                isProcessing = false;
+                createChests();
+            } else {
+                showFinalResult();
+            }
+        }
+
+        nextBtn.onclick = () => {
+            goToNextStep();
+        };
+
+        function updateUI() {
+            turnsEl.textContent = turnsLeft;
+            totalScoreEl.textContent = totalScore;
+        }
+
+        function showFinalResult() {
+            finalModal.classList.remove('hidden');
+            document.getElementById('final-score-display').textContent = totalScore;
+            
+            let rank = "";
+            if (totalScore >= 10000) rank = "伝説の冒険者";
+            else if (totalScore >= 5000) rank = "一流のトレジャーハンター";
+            else if (totalScore >= 2000) rank = "駆け出しの探検家";
+            else if (totalScore > 0) rank = "見習い拾得者";
+            else rank = "不運な通行人";
+            
+            document.getElementById('rank-text').textContent = `称号: ${rank}`;
+        }
+
+        restartBtn.addEventListener('click', () => {
+            initGame();
+        });
+
+        window.onload = initGame;
+    </script>
+</body>
+</html>
